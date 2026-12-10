@@ -22,8 +22,18 @@
 	// a Set-Cookie and the last one wins, so an id read at load can be stale. With several rd_vid
 	// cookies, the first one holding a valid UUID wins, as in the Worker. Recordings ($snapshot) are
 	// left alone, and nothing here throws: an event is never lost to it.
+	// First-party proxy: on the hosts where the reduck-ph-proxy Worker is routed (`<host>/_m/*`),
+	// events and the SDK assets go through the site's own origin. Every other host (www, staging,
+	// previews, localhost) has no route there and keeps the direct PostHog host. The check runs in
+	// the browser, not at build time, because this theme is also built for those hosts. The loader
+	// above builds its script URL from api_host, so '/_m' loads /_m/static/array.js (Worker ->
+	// eu-assets.i.posthog.com). ui_host keeps the toolbar and links on PostHog, not on the proxy.
+	var phProxiedHosts = ['reduck.ai', 'blog.reduck.ai', 'docs.reduck.ai', 'geo.reduck.ai', 'voyager.reduck.ai']
+	var phProxied = phProxiedHosts.indexOf(location.hostname.toLowerCase()) !== -1
+	var phTransport = phProxied ? 'proxy' : 'direct'
 	posthog.init('phc_xxcVuOqPu8oN5GwIB5C89jOvU4wtHdngdA5U3pCS3ig', {
-		api_host: 'https://eu.i.posthog.com',
+		api_host: phProxied ? '/_m' : 'https://eu.i.posthog.com',
+		ui_host: 'https://eu.posthog.com',
 		person_profiles: 'identified_only',
 		cross_subdomain_cookie: true,
 		before_send: (function () {
@@ -40,6 +50,9 @@
 			return function (event) {
 				try {
 					if (!event || event.event === '$snapshot') return event
+					// Set here as well as registered below: the first pageview is built before the
+					// registered super property reaches it.
+					event.properties.transport = phTransport
 					var rdVid = readRdVid()
 					if (rdVid) event.properties.rd_vid = rdVid
 					else delete event.properties.rd_vid
@@ -51,4 +64,6 @@
 	// An id registered by an earlier version stays in PostHog's storage: drop it, the cookie is the
 	// only source.
 	posthog.unregister('rd_vid')
+	// How events leave the browser, to compare proxied and direct delivery in the analytics DB.
+	posthog.register({ transport: phTransport })
 </script>
